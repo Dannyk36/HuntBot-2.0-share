@@ -45,9 +45,27 @@ Do not enable `HUNTBOT2_COCKPIT_AUTH_BYPASS`.
 
 - Replace `config/profile.yml` with truthful preferences. Its existing keys form
   the example schema; some optional profile fields are consumed from raw YAML.
-- Supply your own `config/master_resume.md` for tailoring. Optional personal
-  cover-letter and DOCX templates are not included. Review fallback output: it
-  is a draft, not a finished application, and may include `[Your name]`.
+- Supply your own `config/master_resume.md` for tailoring; without it tailoring
+  stops with an error instead of inventing content. In the non-DOCX pipeline,
+  AI drafts receive numeric/contact-token checks: numbers, emails and URLs not
+  found in the allowed sources trigger a template fallback recorded in metadata.
+  This is not semantic fact verification; skills, titles and other qualitative
+  claims remain unverified, and the DOCX-template path is not checked.
+  Optional personal cover-letter and DOCX templates are not included. Review
+  fallback output: it is a draft, not a finished application, and may include
+  `[Your name]`.
+- Recognized sensitive application questions use exact profile facts or saved
+  human answers (saved answers take precedence). Authorization requires a matching
+  explicit country and a simple positive question; authorization/sponsorship
+  require actual booleans and unqualified Yes/No options. Salary and hourly pay
+  use only their own stated amounts, without conversion. Ambiguous questions
+  stay blank for review; citizenship, clearance, self-identification, age and
+  criminal-history questions require saved answers.
+- Shortlists show **rule-match evidence**, not verification of LLM reasons or
+  candidate qualifications, and flag hiring
+  restrictions (citizenship, clearance, no sponsorship) your profile does not
+  settle as `needs_review`; set `filters.require_sponsorship` to settle the
+  sponsorship case.
 - Log into job sites using your own authorized accounts. Browser profiles,
   cookies, learned answers and generated documents are sensitive local data.
 - AI integration is optional. Configure your own provider keys in dashboard
@@ -100,8 +118,12 @@ Never enable allowing policies just to try the UI. Respect site rules and limits
 
 ```bash
 python -m compileall -q huntbot2 tests
-python -m pytest tests
+python scripts/run_isolated_tests.py --python .venv/bin/python
 ```
+
+The runner tests a temporary copy with a cleared environment and blocks network,
+subprocess and out-of-sandbox writes; any blocked attempt fails the run. See
+`docs/career-ops-comparison.md` for the evaluation/tailoring design notes.
 
 These are instructions, not a claim that browser automation, provider APIs or
 live submissions have been tested. No deployment or production-readiness claim

@@ -4,6 +4,11 @@ from __future__ import annotations
 from pathlib import Path
 
 
+def _text(value) -> str:
+    """Profile value as text; a missing or null value stays empty, never "None"."""
+    return "" if value is None else str(value)
+
+
 def load_candidate_profile(project_dir: Path) -> dict:
     """Build a flat dict from config/candidate_profile.yml for use in form filling."""
     import yaml
@@ -42,17 +47,18 @@ def load_candidate_profile(project_dir: Path) -> dict:
         "city": address.get("city", ""),
         "state": address.get("state_or_province", ""),
         "zip": str(address.get("postal_code", "")),
-        "country": address.get("country", "United States"),
+        "country": _text(address.get("country")),
         "school": education.get("school", ""),
         "degree": education.get("degree", ""),
         "major": education.get("major_or_discipline", ""),
         "graduation_year": str(education.get("graduation_year", "")),
         "graduation_month": education.get("graduation_month", ""),
         "currently_enrolled": education.get("currently_enrolled", False),
-        "desired_salary": str(compensation.get("desired_salary", "")),
-        "desired_hourly_rate": str(compensation.get("desired_hourly_rate", "")),
-        "authorized_to_work": work_auth.get("legally_authorized_to_work_in_country", True),
-        "needs_sponsorship": work_auth.get("needs_sponsorship", False),
+        "desired_salary": _text(compensation.get("desired_salary")),
+        "desired_hourly_rate": _text(compensation.get("desired_hourly_rate")),
+        # None means the candidate has not said — never assume either answer.
+        "authorized_to_work": work_auth.get("legally_authorized_to_work_in_country"),
+        "needs_sponsorship": work_auth.get("needs_sponsorship"),
         "skills": skills.get("software_tools_text", ""),
         "memberships": skills.get("professional_memberships_text", ""),
         "additional_skills": skills.get("other_relevant_skills_text", ""),

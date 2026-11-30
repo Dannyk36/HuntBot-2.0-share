@@ -22,13 +22,14 @@ def generate_cover_note(job: dict, profile_roles: list[str]) -> str:
     title = (job.get("title") or "this role").strip()
     company = (job.get("company") or "your team").strip()
     location = (job.get("location") or "your location").strip()
-    roles_line = ", ".join(profile_roles) if profile_roles else "related roles"
+    # Restate only the posting and the roles the candidate is targeting; claims
+    # about experience belong in the candidate's own resume, not a template.
+    targets = f", which fits the {', '.join(profile_roles)} roles I am pursuing" if profile_roles else ""
 
     return (
         f"Hello {company} hiring team,\n\n"
-        f"I'm excited to apply for the {title} position in {location}. "
-        f"My background aligns with {roles_line}, and I focus on delivering measurable outcomes.\n\n"
-        "I would welcome the opportunity to discuss how I can contribute quickly and effectively.\n\n"
+        f"I'm writing to apply for the {title} position in {location}{targets}.\n\n"
+        "I would welcome the chance to discuss the role.\n\n"
         "Best,\n[Your name]"
     )
 

@@ -1,11 +1,13 @@
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from huntbot2.cli.main import app
 
 
 runner = CliRunner()
+pytestmark = pytest.mark.usefixtures("offline_http")
 
 
 def _seed_project(tmp_path: Path) -> None:

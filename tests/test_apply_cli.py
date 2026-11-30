@@ -1,4 +1,5 @@
 import sqlite3
+import sys
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -69,7 +70,9 @@ def test_apply_demo_cli_allow_submit_with_valid_token(tmp_path: Path):
     assert "Gate decision: would_submit policy=allow_submit_with_token" in result.stdout
 
 
-def test_apply_demo_cli_browser_probe_dry_run_completes(tmp_path: Path):
+def test_apply_demo_cli_browser_probe_dry_run_completes(tmp_path: Path, monkeypatch):
+    # Exercise the probe's real "Playwright unavailable" path; never launch a browser.
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
     init_result = runner.invoke(app, ["apply-demo", "--project-dir", str(tmp_path), "--dry-run"])
     assert init_result.exit_code == 0
 

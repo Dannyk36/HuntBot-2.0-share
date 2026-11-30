@@ -74,9 +74,11 @@ def _fill_and_advance(
     master_resume: str,
     learned_answers: dict,
     max_pages: int = 8,
+    project_dir: Path | None = None,
 ) -> tuple[int, list[str]]:
     """Fill each form page and click Next/Continue until no more advance buttons.
 
+    Unanswered fields are queued as pending questions when ``project_dir`` is set.
     Returns (total_fields_filled, all_skipped_labels).
     """
     from huntbot2.apply.form_filler import fill_form_with_llm
@@ -116,6 +118,10 @@ def _fill_and_advance(
 
         if not advanced:
             break
+
+    if project_dir and all_skipped:
+        from huntbot2.apply.qa_store import add_pending_questions
+        add_pending_questions(project_dir, [{"label": lbl, "type": "text"} for lbl in all_skipped], job=job)
 
     return total_filled, all_skipped
 
@@ -247,6 +253,7 @@ def apply_via_external(
     total_filled, skipped_labels = _fill_and_advance(
         ats_page, job, candidate_profile, llm_client,
         profile_yaml, master_resume, learned_answers or {},
+        project_dir=project_dir,
     )
     result["fields_filled"] = total_filled
     result["skipped_labels"] = skipped_labels

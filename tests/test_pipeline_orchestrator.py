@@ -10,6 +10,8 @@ from huntbot2.automation import pipeline
 from huntbot2.automation.pipeline import _stage_tailor, run_pipeline_now
 from huntbot2.db.schema import init_db
 
+pytestmark = pytest.mark.usefixtures("offline_http")
+
 
 @pytest.fixture(autouse=True)
 def _enable_fixture_discovery(monkeypatch):

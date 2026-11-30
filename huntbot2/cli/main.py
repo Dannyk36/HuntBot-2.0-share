@@ -88,6 +88,8 @@ def shortlist(project_dir: str = "."):
                         "location": job.location,
                         "url": job.url,
                         "reasons": scored["reasons"],
+                        "eligibility": scored["eligibility"],
+                        "evidence": scored["evidence"],
                     }
                 )
     finally:
@@ -126,7 +128,14 @@ def tailor_demo(project_dir: str = "."):
         "source": row[5] or "",
     }
 
-    master_resume = "# Resume\n\n## Experience\n- Built reliable automation systems."
+    # Demo output is built from the user's own resume, or a placeholder that makes
+    # no claims — never invented experience.
+    master_path = root / "config" / "master_resume.md"
+    master_resume = (
+        master_path.read_text()
+        if master_path.exists()
+        else "# Resume\n\n## Experience\n- [Add your own resume to config/master_resume.md]"
+    )
     resume_variant = generate_resume_variant(master_resume, job, style="concise")
     cover_note = generate_cover_note(job, config.profile.roles)
 

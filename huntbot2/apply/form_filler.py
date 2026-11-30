@@ -1,6 +1,86 @@
 from __future__ import annotations
 
 import json
+import re
+
+# These patterns identify sensitive categories, not permission to let a model
+# answer them. Only narrowly recognized questions are resolved from exact facts.
+_SENSITIVE_FIELDS: list[tuple[re.Pattern, tuple[str, ...] | None]] = [
+    (re.compile(r"authori[sz](?:ed|ation) to work|work authori[sz]ation|eligib\w* to work"
+                r"|right to work|work permit"), ("authorized_to_work",)),
+    (re.compile(r"\bsponsor|\bvisa\b|\bh-?1b\b|immigration"), ("needs_sponsorship",)),
+    (re.compile(r"salary|compensation|\bpay\b|hourly rate|\bwage"),
+     ("desired_salary", "desired_hourly_rate")),
+    (re.compile(r"\bcitizen|clearance|\bgender\b|\bsex\b|\brace\b|ethnic|hispanic|latin[oax]"
+                r"|veteran|disabilit|sexual orientation|transgender|pronoun|convict|felony"
+                r"|misdemeanor|criminal|date of birth|\bage\b"), None),
+]
+
+
+def _country(value) -> str:
+    text = str(value or "").strip().lower().replace(".", "")
+    return {
+        "us": "us", "usa": "us", "united states": "us", "united states of america": "us",
+        "ca": "ca", "canada": "ca", "uk": "uk", "united kingdom": "uk",
+        "au": "au", "australia": "au",
+    }.get(text, "")
+
+
+def _sensitive_answer(field: dict, profile: dict) -> str | None:
+    """None means ordinary field; empty means withhold for human review.
+
+    Saved human answers bypass this resolver. No conversion, polarity inference,
+    jurisdiction inference, truthiness coercion or model-generated facts here.
+    """
+    text = " ".join(field["label"].lower().strip().rstrip("?:").split())
+    matches = [facts for pattern, facts in _SENSITIVE_FIELDS if pattern.search(text)]
+    if not matches:
+        return None
+    if None in matches:
+        return ""
+
+    # Salary is the profile's salary fact, never an estimate from hourly pay.
+    # Generic compensation/pay, other periods and multi-part labels are unknown.
+    salary_keys = {
+        "desired salary": "desired_salary",
+        "desired annual salary": "desired_salary",
+        "desired hourly rate": "desired_hourly_rate",
+    }
+    if text in salary_keys:
+        value = profile.get(salary_keys[text])
+        if value is None or isinstance(value, bool) or not str(value).strip():
+            return ""
+        answer = str(value)
+        if field.get("type") in ("select", "select-one"):
+            return answer if answer in (field.get("options") or []) else ""
+        return answer if field.get("type") in ("text", "number", "textarea") else ""
+
+    key = None
+    auth = re.fullmatch(
+        r"are you (?:legally )?authori[sz]ed to work in (?:the )?(.+)", text
+    )
+    if auth:
+        jurisdiction = _country(auth.group(1))
+        if jurisdiction and jurisdiction == _country(profile.get("country")):
+            key = "authorized_to_work"
+    elif re.fullmatch(
+        r"(?:do|will) you (?:now or in the future )?(?:need|require) (?:visa )?sponsorship"
+        r"(?: now or in the future)?", text
+    ):
+        key = "needs_sponsorship"
+
+    fact = profile.get(key) if key else None
+    if type(fact) is not bool:
+        return ""
+    # Never select a qualified answer (e.g. 'Yes, citizen') from a boolean,
+    # or check a radio/checkbox whose value/polarity is not captured here.
+    options = field.get("options") or []
+    if field.get("type") not in ("select", "select-one") or len(options) != 2:
+        return ""
+    normalized = {str(option).strip().lower(): option for option in options}
+    if set(normalized) != {"yes", "no"}:
+        return ""
+    return normalized["yes" if fact else "no"]
 
 
 def fill_form_with_llm(
@@ -65,18 +145,20 @@ def fill_form_with_llm(
     system = (
         "You are an expert job application assistant filling out online application forms "
         "for the candidate described in the supplied profile and resume. "
-        "Answer EVERY field — do not leave any blank. "
+        "Answer only from facts stated in that profile and resume. "
         "For questions about years of experience, calculate from the employment history. "
         "For salary questions, use the compensation values in the profile. "
         "For yes/no authorization questions, use the work_authorization section. "
-        "For fields you cannot determine precisely, give the most reasonable answer "
-        "based on the candidate's background. "
+        "If the profile and resume do not state an answer, use an empty string for that "
+        "field — never guess work authorization, sponsorship, citizenship, salary, "
+        "demographic or legal-history answers. "
         "Return ONLY valid JSON — no explanation, no markdown fences."
     )
     prompt = (
         "\n\n".join(context_parts)
         + f"\n\nFORM FIELDS TO FILL:\n{fields_desc}\n\n"
-        + "Return a JSON object with EVERY field label as a key and the best answer as the value.\n"
+        + "Return a JSON object with every field label as a key and the answer as the value "
+        + "(an empty string when the profile and resume do not state it).\n"
         + json.dumps({f["label"]: "" for f in fields}, indent=2)
     )
 
@@ -89,8 +171,18 @@ def fill_form_with_llm(
         except Exception:
             llm_answers = {}
 
-    # Merge: learned answers override LLM answers
+    # Saved human answers win even over explicit profile facts. Otherwise,
+    # derive sensitive answers ourselves, including when the model left blank.
     answers = {**llm_answers, **known}
+    for field in fields:
+        label = field["label"]
+        if label in known:
+            continue
+        resolved = _sensitive_answer(field, profile or {})
+        if resolved is not None:
+            answers.pop(label, None)
+            if resolved:
+                answers[label] = resolved
 
     filled = 0
     skipped = 0

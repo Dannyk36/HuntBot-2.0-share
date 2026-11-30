@@ -151,6 +151,8 @@ def _stage_score(project_dir: Path, mode: str, dry_run: bool, llm_client=None) -
                         "location": job.location,
                         "url": job.url,
                         "reasons": scored["reasons"],
+                        "eligibility": scored.get("eligibility"),
+                        "evidence": scored.get("evidence", []),
                     }
                 )
     finally:
@@ -263,6 +265,17 @@ def _mark_stale(db_path: Path, job_id: int, reason: str) -> None:
         conn.close()
 
 
+def _grounded(generated: str, sources: list[str], template: str) -> tuple[str, dict]:
+    """Keep LLM text only when every number, email and URL in it appears in a
+    source; otherwise use the template draft and record what was unsupported."""
+    from huntbot2.tailoring.grounding import unsupported_claims
+
+    unsupported = unsupported_claims(generated, sources)
+    if unsupported:
+        return template, {"generator": "template_fallback", "unsupported_claims": unsupported}
+    return generated, {"generator": "llm", "unsupported_claims": []}
+
+
 def _tailor_one_job(
     job: dict,
     project_dir: Path,
@@ -272,7 +285,18 @@ def _tailor_one_job(
     llm_client=None,
 ) -> dict:
     """Tailor resume + cover for one job, register artifacts, mark job tailored."""
-    from datetime import UTC, datetime as _dt
+    from datetime import UTC, date, datetime as _dt
+
+    cover_template = project_dir / "config" / "cover_letter_template.docx"
+    resume_template = project_dir / "config" / "resume_template.docx"
+    use_docx = cover_template.exists() and resume_template.exists()
+    # Without the candidate's own resume there is nothing truthful to tailor;
+    # only their docx templates, rendered without an LLM, are safe to use.
+    if not master_resume.strip() and (llm_client is not None or not use_docx):
+        raise RuntimeError(
+            "No master resume found at config/master_resume.md. Add your own resume before "
+            "tailoring; HuntBot will not invent resume or cover-letter content."
+        )
 
     # Enrich job dict with full description + score keywords before LLM calls
     job["description"] = _fetch_and_store_description(job, db_path)
@@ -295,23 +319,34 @@ def _tailor_one_job(
     resume_path = artifacts_dir / f"resume-{ts}.pdf"
     cover_path = artifacts_dir / f"cover-{ts}.pdf"
 
-    cover_template = project_dir / "config" / "cover_letter_template.docx"
-    resume_template = project_dir / "config" / "resume_template.docx"
-
-    if cover_template.exists() and resume_template.exists():
+    if use_docx:
         from huntbot2.tailoring.docx_renderer import fill_cover_to_pdf, tailor_resume_to_pdf
         tailor_resume_to_pdf(job, resume_template, resume_path, llm_client=llm_client, master_resume_md=master_resume)
         fill_cover_to_pdf(job, cover_template, cover_path, llm_client=llm_client, project_dir=project_dir)
     else:
         from huntbot2.tailoring.pdf import render_cover_to_pdf, render_resume_to_pdf
+        resume_variant = generate_resume_variant(master_resume, job, style="concise")
+        cover_note = generate_cover_note(job, config.profile.roles)
+        resume_meta["grounding"] = {"generator": "template", "unsupported_claims": []}
+        cover_meta["grounding"] = {"generator": "template", "unsupported_claims": []}
         if llm_client is not None:
             from huntbot2.tailoring.resume import generate_resume_variant_llm
             from huntbot2.tailoring.cover import generate_cover_note_llm
-            resume_variant = generate_resume_variant_llm(master_resume, job, llm_client)
-            cover_note = generate_cover_note_llm(job, config.profile.roles, llm_client, project_dir=project_dir)
-        else:
-            resume_variant = generate_resume_variant(master_resume, job, style="concise")
-            cover_note = generate_cover_note(job, config.profile.roles)
+            facts = [job.get("title", ""), job.get("company", ""), job.get("location", "")]
+            today = date.today()
+            # The resume may only restate the master resume; the cover letter may
+            # also cite the posting and the date the letter is written.
+            resume_variant, resume_meta["grounding"] = _grounded(
+                generate_resume_variant_llm(master_resume, job, llm_client),
+                [master_resume, *facts],
+                resume_variant,
+            )
+            cover_note, cover_meta["grounding"] = _grounded(
+                generate_cover_note_llm(job, config.profile.roles, llm_client, project_dir=project_dir),
+                [master_resume, job.get("description", ""), *facts,
+                 today.isoformat(), today.strftime("%B %d, %Y")],
+                cover_note,
+            )
         render_resume_to_pdf(resume_variant, resume_path)
         render_cover_to_pdf(cover_note, cover_path)
 
@@ -380,11 +415,8 @@ def _stage_tailor(project_dir: Path, mode: str, dry_run: bool, llm_client=None) 
         raise RuntimeError(msg)
 
     master_resume_path = project_dir / "config" / "master_resume.md"
-    master_resume = (
-        master_resume_path.read_text()
-        if master_resume_path.exists()
-        else "# Resume\n\n## Experience\n- Built reliable automation systems."
-    )
+    # Never substitute an invented resume: _tailor_one_job refuses when this is empty.
+    master_resume = master_resume_path.read_text() if master_resume_path.exists() else ""
 
     tailored = 0
     last_resume = ""

@@ -90,10 +90,20 @@ def test_test_key_invalid_provider():
     assert r.json()["ok"] is False
 
 
-def test_test_key_bad_anthropic_key():
+def test_test_key_bad_anthropic_key(monkeypatch):
+    import httpx
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append((url, kwargs["headers"]["x-api-key"]))
+        return httpx.Response(401, text='{"type":"error"}', request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
     r = client.post("/api/settings/test-key", json={"provider": "anthropic", "key": "sk-bad"})
     assert r.status_code == 200
     assert r.json()["ok"] is False
+    assert r.json()["error"].startswith("HTTP 401")
+    assert calls == [("https://api.anthropic.com/v1/messages", "sk-bad")]
 
 
 def test_master_resume_empty_by_default(tmp_path, monkeypatch):
